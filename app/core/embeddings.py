@@ -34,6 +34,20 @@ def collection_name() -> str:
     return "assistant_memory" if embedding_provider() == "openai" else "assistant_memory_local"
 
 
+def embedding_space() -> str:
+    """Stable label that prevents distance comparisons across embedding models."""
+    if embedding_provider() == "openai":
+        return f"openai:{os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small')}"
+    return "local:chromadb-default"
+
+
+def vector_store_backend() -> str:
+    backend = os.getenv("VECTOR_STORE_BACKEND", "chroma").strip().casefold()
+    if backend not in {"chroma", "pgvector"}:
+        raise ValueError("VECTOR_STORE_BACKEND must be chroma or pgvector.")
+    return backend
+
+
 def get_embedding(text: str) -> list[float]:
     if embedding_provider() == "openai":
         from openai import OpenAI

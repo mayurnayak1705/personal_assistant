@@ -23,7 +23,8 @@ and WhatsApp.
 | Expenses | INR expenses, search, editing, reports, budgets, charts and undo |
 | Finance | Stock watchlists, market summaries and price/change alerts |
 | Gmail expense imports | Conservative Indian-bank debit detection with user review and categorization |
-| Memory | PostgreSQL source of truth, Chroma semantic lookup, working context and action history |
+| Database backup | Encrypted PostgreSQL backup upload to Drive and restore on another computer |
+| Memory | PostgreSQL records and configurable Chroma/pgvector semantic lookup, working context and action history |
 | Daily briefing | Once-per-morning summary of due work, reminders and pending items |
 | Wellness | Goal onboarding, diet/workout/journal logs, twice-daily prompts and visual progress reports |
 | UI | Dark/light themes, notification center, task panel, Gmail reader and responsive layout |
@@ -39,8 +40,8 @@ Browser / natural-language request
        /        |         \
   memory     planner     respond
      |           |
- PostgreSQL   MCP clients
- + Chroma        |
+ PostgreSQL + pgvector MCP clients
+                |
             MCP tool servers
      (tasks, reminders, Gmail, Calendar,
          WhatsApp and expense tracker)
@@ -53,6 +54,7 @@ Browser / natural-language request
 - MCP keeps external integrations separate from agent reasoning.
 
 See [docs/README.md](docs/README.md) for focused design and integration guides.
+See [Drive backup and restore](docs/drive-backup.md) to sync PostgreSQL snapshots between computers.
 See [docs/TESTING.md](docs/TESTING.md) for local testing, CI and release checks.
 
 ## Repository layout
@@ -64,12 +66,13 @@ app/
   clients/               Shared integration clients
   core/                  Configuration, model providers and diagnostics
   features/              Briefing, expenses, finance, Google, profile and wellness
+                         plus encrypted database backups
   memory/                Conversation context, sessions and action history
   orchestration/         LangGraph workflow and state
-  persistence/           PostgreSQL and Chroma adapters
+  persistence/           PostgreSQL and pgvector adapters
 mcp_servers/
   calendar/              Google Calendar MCP server/client
-  expense/               SQLite expense tracker MCP server/client
+  expense/               PostgreSQL expense tracker MCP server/client
   gmail/                 Gmail MCP server/client and scheduled-email store
   reminder/              PostgreSQL reminder MCP server/client
   tasks/                 PostgreSQL tasks MCP server/client
@@ -135,7 +138,7 @@ The command:
 - connects to PostgreSQL and creates the configured database when the role has
   permission;
 - applies the core schema and initializes all application PostgreSQL tables;
-- creates local Chroma, credential and SQLite directories;
+- creates credential and WhatsApp directories (WhatsApp still uses local SQLite);
 - initializes expense and Gmail-expense-import tables.
 
 It is safe to run repeatedly. Existing databases and tables are preserved.
@@ -204,8 +207,10 @@ MCP server manually.
 | `GMAIL_FROM_EMAIL` | No | authenticated account | Optional explicit From address; it must belong to the authenticated account |
 | `GOOGLE_CALENDAR_ID` | No | `primary` | Calendar used by the Calendar MCP server |
 | `DEEP_THOUGHT_CREDENTIALS_DIR` | No | `~/.deep-thought/credentials` | Local Google OAuth configuration/token fallback |
-| `EXPENSE_DB_PATH` | No | expense server directory | SQLite expense database |
-| `CHROMA_PATH` | No | `Databases/Chroma` | Local semantic-memory store |
+| `VECTOR_POSTGRES_DB` | No | `ai_assistant_vectors` | Separate PostgreSQL database for pgvector memory embeddings |
+| `VECTOR_STORE_BACKEND` | No | `chroma` | Semantic vector store: `chroma` or `pgvector` |
+| `POSTGRES_BIN_DIR` | Backup only | PostgreSQL installation path | Optional location of `pg_dump` and `pg_restore` |
+| `CHROMA_PATH` | Migration only | `Databases/Chroma` | Legacy Chroma source path for one-time migration |
 | `WHATSMEOW_SESSION_DB` | No | WhatsApp server directory | WhatsApp linked-device session |
 | `WHATSMEOW_LOG_DB` | No | WhatsApp server directory | WhatsApp message log |
 | `WORKING_CONTEXT_TTL_MINUTES` | No | `360` | Short-term tool-context lifetime |
@@ -235,9 +240,13 @@ not required. Semantic memory also defaults to local embeddings when no OpenAI
 key is configured.
 
 Anthropic does not provide the embedding API used by semantic memory. A
-Claude-only installation therefore uses Chroma's local embedding function and
-a separate local collection automatically. Set `EMBEDDING_PROVIDER=openai` if
-you want Claude for reasoning while retaining OpenAI embeddings.
+Claude-only installation therefore uses the local embedding function. Vectors
+can be migrated to the separate PostgreSQL database configured by
+`VECTOR_POSTGRES_DB`. Until pgvector is installed and the migration is
+verified, the app keeps using the existing Chroma store. Set
+`VECTOR_STORE_BACKEND=pgvector` only after following
+[the migration guide](docs/vector-postgres.md). Set `EMBEDDING_PROVIDER=openai`
+if you want Claude for reasoning while retaining OpenAI embeddings.
 
 ## Google Gmail and Calendar setup
 
@@ -253,6 +262,29 @@ Each open-source user supplies their own Google Cloud OAuth project:
 Gmail and Calendar share one local authorization. Tokens are stored in the OS
 keyring when possible, with a permission-restricted local fallback. See
 [Google OAuth setup](docs/google-oauth.md).
+
+## Encrypted PostgreSQL backup to Drive
+
+Settings includes two actions: **Upload backup to Drive** and **Restore from
+Drive**. Upload creates one encrypted snapshot containing both the configured
+`POSTGRES_DB` and `VECTOR_POSTGRES_DB` databases, then replaces the app's latest
+Drive backup file. Restore downloads and verifies that snapshot, restores it to
+staging databases, then switches them into place on the current computer.
+
+To connect the Drive account:
+
+1. In the Google Cloud project used by the Desktop OAuth client, enable Google
+   Drive API and add the `drive.file` OAuth scope.
+2. If the OAuth app is in Testing, add the Drive account as a test user in that
+   same Cloud project.
+3. Open Deep Thought **Settings → PostgreSQL backup → Connect Drive**, then
+   sign in to the account that should hold the backup.
+
+Enter the same backup password on each computer. The app does not store it, so
+keep it safe. WhatsApp session and message-log databases are excluded. After a
+restore, the previous local PostgreSQL databases remain under names beginning
+`dt_previous_` for rollback. See [Drive backup and restore](docs/drive-backup.md)
+for setup, restore details and PostgreSQL binary configuration.
 
 ## WhatsApp setup
 
@@ -323,8 +355,11 @@ You can also rerun `python scripts/setup.py` for a consolidated diagnostic.
 ### Google says the app is not available
 
 While the OAuth consent screen is in Testing, add the signing-in account as a
-test user. Confirm both Gmail API and Google Calendar API are enabled and that
-the uploaded JSON is a **Desktop app** OAuth client.
+test user under **Google Auth Platform → Audience** in the project that owns
+the OAuth client used by Deep Thought. For Drive, enable Google Drive API and
+add the `https://www.googleapis.com/auth/drive.file` scope under **Data Access**.
+Confirm Gmail API and Google Calendar API are enabled too, and that the uploaded
+JSON is a **Desktop app** OAuth client.
 
 ### WhatsApp QR does not appear
 

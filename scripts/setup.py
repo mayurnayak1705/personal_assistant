@@ -46,11 +46,14 @@ def status(symbol: str, message: str) -> None:
     print(f"{symbol} {message}", flush=True)
 
 
-def database_config(database: str | None = None) -> dict:
+def database_config(database: str | None = None, *, vector: bool = False) -> dict:
     return {
         "host": os.getenv("POSTGRES_HOST", "localhost"),
         "port": int(os.getenv("POSTGRES_PORT", "5432")),
-        "dbname": database or os.getenv("POSTGRES_DB", "ai_assistant_memory"),
+        "dbname": database or os.getenv(
+            "VECTOR_POSTGRES_DB" if vector else "POSTGRES_DB",
+            "ai_assistant_vectors" if vector else "ai_assistant_memory",
+        ),
         "user": os.getenv("POSTGRES_USER", "postgres"),
         "password": os.getenv("POSTGRES_PASSWORD", ""),
     }
@@ -116,16 +119,19 @@ def check_go() -> bool:
         return False
 
 
-def connect_target():
-    return psycopg.connect(**database_config())
+def connect_target(database: str | None = None, *, vector: bool = False):
+    return psycopg.connect(**database_config(database, vector=vector))
 
 
-def create_database_if_needed(*, allow_create: bool) -> bool:
-    target = os.getenv("POSTGRES_DB", "ai_assistant_memory")
+def create_database_if_needed(*, allow_create: bool, vector: bool = False) -> bool:
+    target = os.getenv(
+        "VECTOR_POSTGRES_DB" if vector else "POSTGRES_DB",
+        "ai_assistant_vectors" if vector else "ai_assistant_memory",
+    )
     try:
-        with connect_target() as connection:
+        with connect_target(vector=vector) as connection:
             connection.execute("SELECT 1")
-        status("✓", f"PostgreSQL database '{target}' is reachable")
+        status("✓", f"{'Vector ' if vector else ''}PostgreSQL database '{target}' is reachable")
         return True
     except psycopg.errors.InvalidCatalogName:
         if not allow_create:
@@ -146,9 +152,9 @@ def create_database_if_needed(*, allow_create: bool) -> bool:
             ).fetchone()
             if not exists:
                 connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
-                status("✓", f"Created PostgreSQL database '{target}'")
         finally:
             connection.close()
+        status("✓", f"Created PostgreSQL database '{target}'")
         return True
     except Exception as exc:
         status("✗", f"Could not create PostgreSQL database '{target}': {exc}")
@@ -168,6 +174,8 @@ def apply_postgres_schema() -> bool:
         from app.memory.action_history_store import init_action_history_schema
         from app.features.briefing.store import init_daily_briefing_schema
         from app.features.finance.store import init_finance_schema
+        from app.features.expenses.store import init_expense_schema
+        from app.persistence.vector_store import init_vector_schema
         from mcp_servers.gmail.storage import init_gmail_schema
         from mcp_servers.tasks.storage import init_task_schema
         from app.features.profile.store import init_user_profile_schema
@@ -183,8 +191,11 @@ def apply_postgres_schema() -> bool:
             init_finance_schema,
             init_user_profile_schema,
             init_wellness_schema,
+            init_expense_schema,
         ):
             initializer()
+        if os.getenv("VECTOR_STORE_BACKEND", "chroma").strip().casefold() == "pgvector":
+            init_vector_schema()
         status("✓", "PostgreSQL schema and application tables are ready")
         return True
     except Exception as exc:
@@ -193,7 +204,10 @@ def apply_postgres_schema() -> bool:
 
 
 def check_postgres_tables() -> bool:
-    required = {"memories", "chat_history", "user_profiles", "user_facts", "reminders", "tasks"}
+    required = {
+        "memories", "chat_history", "user_profiles", "user_facts", "reminders", "tasks",
+        "expenses", "credits", "expense_budgets", "expense_email_imports", "expense_email_scans",
+    }
     try:
         with connect_target() as connection:
             rows = connection.execute(
@@ -204,6 +218,19 @@ def check_postgres_tables() -> bool:
         if missing:
             status("✗", f"PostgreSQL is missing tables: {', '.join(missing)}")
             return False
+        if os.getenv("VECTOR_STORE_BACKEND", "chroma").strip().casefold() == "pgvector":
+            vector_db = os.getenv("VECTOR_POSTGRES_DB", "ai_assistant_vectors")
+            with connect_target(vector=True) as connection:
+                vector_rows = connection.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+                ).fetchall()
+                extension = connection.execute(
+                    "SELECT 1 FROM pg_extension WHERE extname = 'vector'"
+                ).fetchone()
+            vector_tables = {row[0] for row in vector_rows}
+            if not extension or "memory_embeddings" not in vector_tables:
+                status("✗", f"Vector database '{vector_db}' needs pgvector and memory_embeddings")
+                return False
         status("✓", "Required PostgreSQL tables are present")
         return True
     except Exception as exc:
@@ -215,7 +242,6 @@ def prepare_local_storage() -> None:
     paths = [
         Path(os.getenv("CHROMA_PATH", ROOT / "Databases" / "Chroma")).expanduser(),
         Path(os.getenv("DEEP_THOUGHT_CREDENTIALS_DIR", Path.home() / ".deep-thought" / "credentials")).expanduser(),
-        Path(os.getenv("EXPENSE_DB_PATH", ROOT / "mcp_servers" / "expense" / "server" / "expenses.db")).expanduser().parent,
         Path(os.getenv("WHATSMEOW_SESSION_DB", ROOT / "mcp_servers" / "whatsappmeow" / "whatsmeow-session.db")).expanduser().parent,
     ]
     for path in paths:
@@ -224,12 +250,7 @@ def prepare_local_storage() -> None:
         paths[1].chmod(0o700)
     except OSError:
         pass
-    from app.features.expenses.email_ingestion import init_schema as init_expense_import_schema
-    from mcp_servers.expense.server.main import init_db as init_expense_schema
-
-    init_expense_schema()
-    init_expense_import_schema()
-    status("✓", "Local storage directories and expense tables are ready")
+    status("✓", "Local credential and WhatsApp directories are ready")
 
 
 def main() -> int:
@@ -245,9 +266,15 @@ def main() -> int:
 
     database_ok = True
     if not args.skip_database:
+        vector_backend = os.getenv("VECTOR_STORE_BACKEND", "chroma").strip().casefold()
         database_ok = create_database_if_needed(
             allow_create=not args.check_only and not args.no_create_database
         )
+        if database_ok and vector_backend == "pgvector":
+            database_ok = create_database_if_needed(
+                allow_create=not args.check_only and not args.no_create_database,
+                vector=True,
+            )
         if database_ok:
             database_ok = check_postgres_tables() if args.check_only else apply_postgres_schema()
 

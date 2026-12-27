@@ -17,7 +17,7 @@ class ExpenseMCPClient:
         self.openai = create_responses_client()
         self.server_params = StdioServerParameters(
             command=sys.executable,
-            args=["-m", "mcp_servers.expense.server.main"],
+            args=["-m", "mcp_servers.expense.postgres_server"],
         )
 
     @staticmethod

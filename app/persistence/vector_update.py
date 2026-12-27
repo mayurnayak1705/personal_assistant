@@ -1,38 +1,20 @@
-import chromadb
-import os
-from dotenv import load_dotenv
-from app.core.embeddings import collection_name, get_embedding
-
-load_dotenv()
-
-client = chromadb.PersistentClient(
-    path=os.getenv("CHROMA_PATH", "Databases/Chroma")
-)
-
-collection = client.get_or_create_collection(
-    name=collection_name()
-)
+from app.persistence.vector_insert import _chroma_collection
+from app.core.embeddings import embedding_space, get_embedding, vector_store_backend
+from app.persistence.vector_store import upsert_embedding
 
 
-def update_vector(
-    memory_id: str,
-    summary: str,
-    metadata: dict,
-):
-    """
-    Update an existing vector by replacing its embedding,
-    document, and metadata.
-    """
-
+def update_vector(memory_id: str, summary: str, metadata: dict) -> str:
     embedding = get_embedding(summary)
-
-    # Chroma supports upsert, which will update if the ID exists
-    # and insert if it doesn't.
-    collection.upsert(
-        ids=[memory_id],
-        embeddings=[embedding],
-        documents=[summary],
-        metadatas=[metadata],
+    if vector_store_backend() == "chroma":
+        _chroma_collection().upsert(
+            ids=[memory_id], documents=[summary], embeddings=[embedding], metadatas=[metadata]
+        )
+        return memory_id
+    upsert_embedding(
+        memory_id=memory_id,
+        summary=summary,
+        metadata=metadata,
+        embedding=embedding,
+        model=embedding_space(),
     )
-
     return memory_id

@@ -34,3 +34,10 @@ def postgres_config() -> dict[str, str | int]:
         "password": _value("POSTGRES_PASSWORD", ""),
         "port": port,
     }
+
+
+def vector_postgres_config() -> dict[str, str | int]:
+    """Use the same PostgreSQL server and credentials for the vector database."""
+    config = postgres_config()
+    config["dbname"] = _value("VECTOR_POSTGRES_DB", "ai_assistant_vectors")
+    return config

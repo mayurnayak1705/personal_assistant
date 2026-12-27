@@ -2,7 +2,7 @@
 
 When Google is connected, Deep Thought checks recent Gmail messages once per
 minute for confirmed debit and purchase alerts. A matching expense is inserted
-into the local expense database and shown under **Notifications > Imported
+into PostgreSQL and shown under **Notifications > Imported
 expenses**.
 
 Each notification can be kept or deleted. Every expense is temporarily stored
@@ -21,8 +21,8 @@ never applied automatically.
   are ignored.
 - Examined emails are recorded so rejected messages are not downloaded during
   every subsequent scan.
-- Gmail content remains local and only the transaction metadata needed by the
-  expense tracker is stored.
+- Gmail message content remains in Gmail; only the transaction metadata needed
+  by the expense tracker is stored in PostgreSQL.
 
 ## Recognized banks
 

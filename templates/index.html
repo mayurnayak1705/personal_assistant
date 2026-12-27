@@ -372,6 +372,28 @@
             <button class="integration-connect-btn google-connect-btn" id="calendarGoogleConnectBtn" type="button">Connect</button>
         </section>
         <input id="googleOauthFileInput" type="file" accept="application/json,.json" hidden>
+        <section class="integration-setting integration-card backup-card">
+            <div class="integration-setting-copy">
+                <div class="integration-setting-title">
+                    <strong>PostgreSQL backup</strong>
+                    <span class="integration-status" id="driveBackupStatus">Not connected</span>
+                </div>
+                <p id="driveBackupDescription">Back up both PostgreSQL databases to Google Drive. WhatsApp local databases are excluded.</p>
+            </div>
+            <button class="integration-connect-btn" id="driveBackupConnectBtn" type="button">Connect Drive</button>
+        </section>
+        <div class="backup-actions">
+            <input id="driveBackupPassword" type="password" autocomplete="new-password"
+                   minlength="12" maxlength="256" placeholder="Backup password (12+ characters)"
+                   aria-label="Backup encryption password">
+            <button class="backup-action-btn" id="driveBackupUploadBtn" type="button" disabled>
+                Upload backup to Drive
+            </button>
+            <button class="backup-action-btn backup-restore-btn" id="driveBackupRestoreBtn" type="button" disabled>
+                Restore from Drive
+            </button>
+                <p class="backup-help">Use the same password on every computer and keep it safe. It is not stored by the app. The Drive file is encrypted before upload.</p>
+        </div>
         <section class="integration-setting appearance-setting">
             <div class="integration-setting-copy">
                 <div class="integration-setting-title">

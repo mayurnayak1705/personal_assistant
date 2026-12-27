@@ -12,8 +12,6 @@ def search_memory(
         top_k=top_k,
     )
 
-    postgres_results = fetch_records(
-        vector_results
-    )
+    postgres_results = fetch_records(vector_results)
 
     return postgres_results

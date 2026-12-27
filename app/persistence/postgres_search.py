@@ -13,13 +13,19 @@ def get_connection():
 
 
 def fetch_records(search_results):
-    ids = search_results["ids"][0]
-    metadatas = search_results["metadatas"][0]
     output = []
+    if isinstance(search_results, dict):
+        candidates = zip(search_results["ids"][0], search_results["metadatas"][0])
+        candidates = [(memory_id, metadata) for memory_id, metadata in candidates]
+    else:
+        candidates = [
+            (result["memory_id"], result["metadata"])
+            for result in search_results
+        ]
 
     with get_connection() as conn:
         with conn.cursor() as cur:
-            for memory_id, metadata in zip(ids, metadatas):
+            for memory_id, metadata in candidates:
                 table = metadata["table"]
                 cur.execute(
                     f"""
@@ -27,7 +33,7 @@ def fetch_records(search_results):
                     FROM {table}
                     WHERE id=%s
                     """,
-                    (memory_id,),
+                    (metadata.get("postgres_id", memory_id),),
                 )
                 row = cur.fetchone()
                 if row:

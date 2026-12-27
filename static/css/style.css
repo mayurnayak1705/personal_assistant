@@ -399,6 +399,22 @@ body{
 .integration-connect-btn:not(:disabled):hover{border-color:rgba(96,165,250,.35);color:#bfdbfe}
 .integration-card-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .integration-connect-btn:disabled{opacity:.58;cursor:not-allowed}
+.backup-actions{display:grid;gap:8px;margin:10px 12px 2px}
+.backup-actions input{
+  width:100%;padding:9px 10px;border:1px solid var(--border-strong);border-radius:9px;
+  background:rgba(0,0,0,.16);color:var(--text);font:inherit;font-size:.7rem;outline:none;
+}
+.backup-actions input:focus{border-color:rgba(96,165,250,.55)}
+.backup-actions input::placeholder{color:var(--faint)}
+.backup-action-btn{
+  width:100%;padding:9px 10px;border:1px solid rgba(96,165,250,.25);border-radius:9px;
+  background:rgba(96,165,250,.08);color:#bfdbfe;font-size:.68rem;font-weight:650;cursor:pointer;
+}
+.backup-action-btn:hover:not(:disabled){background:rgba(96,165,250,.15);border-color:rgba(96,165,250,.45)}
+.backup-action-btn:disabled{opacity:.45;cursor:not-allowed}
+.backup-restore-btn{border-color:rgba(251,191,36,.22);background:rgba(251,191,36,.06);color:#fde68a}
+.backup-restore-btn:hover:not(:disabled){background:rgba(251,191,36,.13);border-color:rgba(251,191,36,.4)}
+.backup-help{margin:0;color:var(--faint);font-size:.62rem;line-height:1.45}
 .integration-disconnect-btn{
   flex:0 0 auto;padding:7px 9px;border:1px solid rgba(248,113,113,.3);border-radius:9px;
   background:rgba(248,113,113,.06);color:#fca5a5;font-size:.65rem;font-weight:600;cursor:pointer;

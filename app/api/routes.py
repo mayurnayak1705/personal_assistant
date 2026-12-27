@@ -23,6 +23,7 @@ from app.schemas import (
     GmailActionRequest,
     ExpenseImportActionRequest,
     GoogleOAuthConfigRequest,
+    DatabaseBackupRequest,
     UserProfileUpdateRequest,
     WellnessProfileRequest,
     WellnessLogRequest,
@@ -50,6 +51,12 @@ from app.features.google.oauth import (
     delete_credentials as delete_google_credentials,
     save_client_config as save_google_client_config,
 )
+from app.features.backup.google_drive import (
+    begin_authorization as begin_drive_backup_authorization,
+    complete_authorization as complete_drive_backup_authorization,
+    connection_status as drive_backup_connection_status,
+)
+from app.features.backup.service import latest_backup, restore_backup, upload_backup
 from app.features.expenses.email_ingestion import pending_imports, resolve_import, scan_transaction_emails
 from app.core.debug import debug
 from app.features.profile.store import DEFAULT_USER_ID, get_user_profile, save_user_profile
@@ -454,6 +461,91 @@ async def gmail_status():
 async def google_integration_status(user_id: str = DEFAULT_USER_ID):
     """Return the shared Gmail and Calendar connection state."""
     return await asyncio.to_thread(google_connection_status, user_id)
+
+
+@router.get("/backup/drive/status")
+async def drive_backup_status(user_id: str = DEFAULT_USER_ID):
+    status = await asyncio.to_thread(drive_backup_connection_status, user_id)
+    status["backup"] = None
+    if status.get("connected"):
+        try:
+            status["backup"] = await asyncio.to_thread(latest_backup, user_id)
+        except Exception as exc:
+            status["error"] = str(exc)
+    return status
+
+
+@router.post("/backup/drive/connect")
+async def drive_backup_connect(request: Request, user_id: str = DEFAULT_USER_ID):
+    redirect_uri = str(request.url_for("drive_backup_oauth_callback"))
+    try:
+        url = await asyncio.to_thread(
+            begin_drive_backup_authorization, user_id=user_id, redirect_uri=redirect_uri
+        )
+        return {"authorization_url": url}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get(
+    "/backup/drive/callback",
+    response_class=HTMLResponse,
+    name="drive_backup_oauth_callback",
+)
+async def drive_backup_oauth_callback(
+    request: Request,
+    state: str | None = None,
+    code: str | None = None,
+    error: str | None = None,
+):
+    success = False
+    message = "Drive authorization was cancelled."
+    if not error and state and code:
+        try:
+            await asyncio.to_thread(complete_drive_backup_authorization, state=state, code=code)
+            success = True
+            message = "Drive backup account connected. You can close this window."
+        except Exception as exc:
+            message = str(exc)
+    elif error:
+        message = f"Drive authorization failed: {error}"
+    origin = f"{request.url.scheme}://{request.url.netloc}"
+    payload = json.dumps({"type": "deep-thought-drive-backup-oauth", "success": success})
+    return HTMLResponse(
+        "<!doctype html><html><head><meta charset='utf-8'><title>Drive backup connection</title>"
+        "<style>body{font:16px system-ui;background:#0b1020;color:#f8fafc;display:grid;place-items:center;"
+        "min-height:100vh;margin:0}.card{max-width:520px;padding:28px;border:1px solid #29334f;"
+        "border-radius:18px;background:#121a2d;text-align:center}p{color:#aab4ca}</style></head><body>"
+        f"<div class='card'><h1>{'Connected' if success else 'Connection failed'}</h1>"
+        f"<p>{html.escape(message)}</p></div><script>"
+        f"if(window.opener){{window.opener.postMessage({payload},{json.dumps(origin)});"
+        "setTimeout(()=>window.close(),700);}else{setTimeout(()=>window.location.replace('/'),700);}"
+        "</script></body></html>"
+    )
+
+
+@router.post("/backup/drive/upload")
+async def upload_drive_backup(request: DatabaseBackupRequest):
+    try:
+        result = await asyncio.to_thread(
+            upload_backup, user_id=request.user_id, password=request.password
+        )
+        return {"success": True, **result}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/backup/drive/restore")
+async def restore_drive_backup(request: DatabaseBackupRequest):
+    if not request.replace_existing:
+        raise HTTPException(status_code=400, detail="Confirm replacement of the current PostgreSQL databases first.")
+    try:
+        result = await asyncio.to_thread(
+            restore_backup, user_id=request.user_id, password=request.password
+        )
+        return {"success": True, **result}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/integrations/google/connect")

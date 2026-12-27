@@ -29,6 +29,7 @@ google-api-python-client
 google-auth-oauthlib
 keyring
 google-auth-httplib2
+cryptography
 
 tiktoken
 

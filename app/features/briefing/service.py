@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sqlite3
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,12 +19,12 @@ from app.features.briefing.store import (
 from mcp_servers.reminder.client import reminder_client
 from mcp_servers.tasks.client import tasks_client
 from mcp_servers.whatsappmeow.client import whatsapp_client
+from app.persistence.postgres_insert import get_connection
 
 
 APP_TIMEZONE = ZoneInfo(os.getenv("APP_TIMEZONE", "Asia/Kolkata"))
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WHATSAPP_LOG = PROJECT_ROOT / "mcp_servers/whatsappmeow/whatsmeow-message-log.db"
-EXPENSE_DB = PROJECT_ROOT / "mcp_servers/expense/server/expenses.db"
 
 
 def _parse_local(value: str | None) -> datetime | None:
@@ -53,16 +52,13 @@ def _format_inr(value: float) -> str:
 
 
 def _expense_budget_state(now: datetime) -> dict[str, Any] | None:
-    if not EXPENSE_DB.is_file():
-        return None
-    today = now.date().isoformat()
-    with sqlite3.connect(f"file:{EXPENSE_DB}?mode=ro", uri=True) as conn:
-        conn.row_factory = sqlite3.Row
+    today = now.date()
+    with get_connection() as conn:
         budgets = conn.execute(
             """
             SELECT id, start_date, end_date, amount, category
             FROM expense_budgets
-            WHERE start_date <= ? AND end_date >= ?
+            WHERE start_date <= %s AND end_date >= %s
             ORDER BY timestamp DESC, id DESC;
             """,
             (today, today),
@@ -72,12 +68,12 @@ def _expense_budget_state(now: datetime) -> dict[str, Any] | None:
             if budget["category"]:
                 spent = conn.execute(
                     """SELECT COALESCE(SUM(amount), 0) FROM expenses
-                       WHERE date BETWEEN ? AND ? AND LOWER(category) = LOWER(?)""",
+                       WHERE date BETWEEN %s AND %s AND LOWER(category) = LOWER(%s)""",
                     (budget["start_date"], budget["end_date"], budget["category"]),
                 ).fetchone()[0]
             else:
                 spent = conn.execute(
-                    "SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE date BETWEEN ? AND ?",
+                    "SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE date BETWEEN %s AND %s",
                     (budget["start_date"], budget["end_date"]),
                 ).fetchone()[0]
             amount = float(budget["amount"])

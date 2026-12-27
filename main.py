@@ -20,6 +20,8 @@ from app.features.profile.store import DEFAULT_USER_ID, init_user_profile_schema
 from app.features.wellness.store import init_wellness_schema
 from app.memory.action_history_store import init_action_history_schema
 from app.memory.working_context_store import init_working_context_schema
+from app.persistence.vector_store import init_vector_schema
+from app.core.embeddings import vector_store_backend
 
 install_sqlite_tracing()
 
@@ -43,6 +45,8 @@ async def lifespan(app: FastAPI):
         "Wellness": asyncio.to_thread(init_wellness_schema),
         "Finance": asyncio.to_thread(init_finance_schema),
     }
+    if vector_store_backend() == "pgvector":
+        services["Vector memory"] = asyncio.to_thread(init_vector_schema)
     results = await asyncio.gather(*services.values(), return_exceptions=True)
     for service_name, result in zip(services, results):
         if isinstance(result, Exception):

@@ -65,6 +65,12 @@ const calendarIntegrationStatus = document.getElementById("calendarIntegrationSt
 const gmailIntegrationDescription = document.getElementById("gmailIntegrationDescription");
 const calendarIntegrationDescription = document.getElementById("calendarIntegrationDescription");
 const googleOauthFileInput = document.getElementById("googleOauthFileInput");
+const driveBackupStatus = document.getElementById("driveBackupStatus");
+const driveBackupDescription = document.getElementById("driveBackupDescription");
+const driveBackupConnectBtn = document.getElementById("driveBackupConnectBtn");
+const driveBackupUploadBtn = document.getElementById("driveBackupUploadBtn");
+const driveBackupRestoreBtn = document.getElementById("driveBackupRestoreBtn");
+const driveBackupPassword = document.getElementById("driveBackupPassword");
 const themeToggle = document.getElementById("themeToggle");
 const themeToggleDescription = document.getElementById("themeToggleDescription");
 const reminderPopup = document.getElementById("reminderPopup");
@@ -116,6 +122,8 @@ let whatsappPairingPollTimer = null;
 let googleConnected = false;
 let googleConfigured = false;
 let googleConnectionBusy = false;
+let driveBackupConnected = false;
+let driveBackupBusy = false;
 
 function setGoogleIntegrationState(status){
     googleConfigured = Boolean(status?.configured);
@@ -246,6 +254,123 @@ loadGoogleIntegrationState().then(() => {
     pollExpenseImports(false);
     setTimeout(() => pollExpenseImports(true), 2000);
 });
+
+async function loadDriveBackupState(){
+    try{
+        const response = await fetch(`/api/backup/drive/status?user_id=${encodeURIComponent(USER_ID)}`);
+        const status = await response.json();
+        if(!response.ok) throw new Error(status.detail || "Drive backup status unavailable");
+        driveBackupConnected = Boolean(status.connected);
+        driveBackupStatus.textContent = driveBackupConnected
+            ? "Connected"
+            : status.configured ? "Ready to connect" : "Setup required";
+        driveBackupStatus.classList.toggle("integration-status-live", driveBackupConnected);
+        driveBackupStatus.classList.toggle("integration-status-error", Boolean(status.error));
+        driveBackupConnectBtn.textContent = driveBackupConnected
+            ? `Drive: ${status.email || "connected"}`
+            : status.configured ? "Connect Drive" : "Add OAuth JSON";
+        driveBackupUploadBtn.disabled = !driveBackupConnected || driveBackupBusy;
+        driveBackupRestoreBtn.disabled = !driveBackupConnected || !status.backup || driveBackupBusy;
+        if(status.backup){
+            const date = status.backup.modified_time
+                ? new Date(status.backup.modified_time).toLocaleString()
+                : "available";
+            driveBackupDescription.textContent = `Latest encrypted backup: ${date} (${(status.backup.size_bytes / 1048576).toFixed(1)} MB). Both PostgreSQL databases are included.`;
+        }else if(driveBackupConnected){
+            driveBackupDescription.textContent = "Connected. No backup file exists yet. Upload a backup to create it.";
+        }else if(status.error){
+            driveBackupDescription.textContent = status.error;
+        }else{
+            driveBackupDescription.textContent = "Back up both PostgreSQL databases to Google Drive. WhatsApp local databases are excluded.";
+        }
+    }catch(err){
+        driveBackupConnected = false;
+        driveBackupStatus.textContent = "Unavailable";
+        driveBackupDescription.textContent = err.message || "Could not load Drive backup status.";
+        driveBackupUploadBtn.disabled = true;
+        driveBackupRestoreBtn.disabled = true;
+    }
+}
+
+driveBackupConnectBtn.addEventListener("click", async () => {
+    if(driveBackupBusy) return;
+    driveBackupConnectBtn.disabled = true;
+    driveBackupStatus.textContent = "Connecting…";
+    try{
+        const statusResponse = await fetch(`/api/backup/drive/status?user_id=${encodeURIComponent(USER_ID)}`);
+        const status = await statusResponse.json();
+        if(!statusResponse.ok) throw new Error(status.detail || "Drive backup status unavailable");
+        if(!status.configured){
+            googleOauthFileInput.click();
+            return;
+        }
+        const response = await fetch(`/api/backup/drive/connect?user_id=${encodeURIComponent(USER_ID)}`, {method:"POST"});
+        const data = await response.json();
+        if(!response.ok || !data.authorization_url){
+            throw new Error(data.detail || "Could not start Drive connection");
+        }
+        // Same-tab navigation cannot be swallowed by popup blockers.
+        window.location.assign(data.authorization_url);
+    }catch(err){
+        showNotice(err.message || "Drive connection failed", "!", 5200);
+    }finally{
+        driveBackupConnectBtn.disabled = false;
+        if(document.visibilityState === "visible") await loadDriveBackupState();
+    }
+});
+
+async function runDriveBackupAction(action){
+    if(driveBackupBusy) return;
+    const password = driveBackupPassword.value;
+    if(password.length < 12){
+        showNotice("Enter a backup password with at least 12 characters", "!", 4500);
+        driveBackupPassword.focus();
+        return;
+    }
+    if(action === "restore" && !window.confirm(
+        "Restore will replace both PostgreSQL databases on this computer with the Drive backup. Continue?"
+    )) return;
+    driveBackupBusy = true;
+    driveBackupUploadBtn.disabled = true;
+    driveBackupRestoreBtn.disabled = true;
+    driveBackupConnectBtn.disabled = true;
+    const button = action === "upload" ? driveBackupUploadBtn : driveBackupRestoreBtn;
+    const originalLabel = button.textContent;
+    button.textContent = action === "upload" ? "Creating and uploading…" : "Downloading and restoring…";
+    try{
+        const response = await fetch(`/api/backup/drive/${action}`, {
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({user_id:USER_ID,password,replace_existing:action === "restore"})
+        });
+        const data = await response.json();
+        if(!response.ok) throw new Error(data.detail || "Database backup action failed");
+        if(action === "upload"){
+            showNotice(`Encrypted backup uploaded (${(data.size_bytes / 1048576).toFixed(1)} MB)`, "✓", 5000);
+        }else{
+            showNotice("Restore complete. Restart the app to reload restored data.", "✓", 6000);
+        }
+        await loadDriveBackupState();
+    }catch(err){
+        showNotice(err.message || "Database backup action failed", "!", 6500);
+    }finally{
+        driveBackupPassword.value = "";
+        driveBackupBusy = false;
+        button.textContent = originalLabel;
+        driveBackupConnectBtn.disabled = false;
+        await loadDriveBackupState();
+    }
+}
+
+driveBackupUploadBtn.addEventListener("click", () => runDriveBackupAction("upload"));
+driveBackupRestoreBtn.addEventListener("click", () => runDriveBackupAction("restore"));
+window.addEventListener("message", async (event) => {
+    if(event.origin !== window.location.origin) return;
+    if(event.data?.type !== "deep-thought-drive-backup-oauth") return;
+    await loadDriveBackupState();
+    showNotice(event.data.success ? "Drive backup account connected" : "Drive connection failed", "G", 4500);
+});
+loadDriveBackupState();
 
 function applyTheme(theme, persist = true){
     const selected = theme === "light" ? "light" : "dark";

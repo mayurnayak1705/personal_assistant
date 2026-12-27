@@ -64,6 +64,12 @@ class GoogleOAuthConfigRequest(BaseModel):
     client_config: dict[str, Any]
 
 
+class DatabaseBackupRequest(BaseModel):
+    user_id: str = DEFAULT_USER_ID
+    password: str = Field(min_length=12, max_length=256)
+    replace_existing: bool = False
+
+
 class UserProfileUpdateRequest(BaseModel):
     user_id: str = DEFAULT_USER_ID
     display_name: str = Field(min_length=1, max_length=120)
